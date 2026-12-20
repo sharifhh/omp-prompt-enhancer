@@ -1,0 +1,22 @@
+{
+  "name": "@sharifhh/omp-prompt-enhancer",
+  "version": "1.0.0",
+  "description": "Review and refine OMP prompts with a native clarity judge and a configurable editor.",
+  "repository": "github:sharifhh/omp-prompt-enhancer",
+  "publishConfig": { "registry": "https://npm.pkg.github.com" },
+  "type": "module",
+  "files": ["index.ts", "config.ts", "enhance.ts", "learning.ts", "prompt.md"],
+  "omp": {
+    "name": "Prompt Enhancer",
+    "extensions": ["./index.ts"],
+    "settings": {
+      "mode": { "type": "enum", "values": ["review", "manual", "automatic"], "default": "review", "description": "Default mode for new sessions" },
+      "editor": { "type": "string", "default": "@enhancer", "description": "Editor role or provider/model; @enhancer uses @smol if not configured" },
+      "judge": { "type": "string", "default": "@judge", "description": "Native judge: @judge or provider/model" },
+      "learning": { "type": "boolean", "default": true, "description": "Learn and apply style preferences from reviewed drafts" },
+      "history": { "type": "number", "default": 40, "min": 2, "max": 200, "step": 1, "description": "Recent reviews used for learning" },
+      "context": { "type": "number", "default": 4, "min": 0, "max": 12, "step": 1, "description": "Previous messages shared with judge and editor" },
+      "timeout": { "type": "number", "default": 18, "min": 1, "max": 25, "step": 1, "description": "Total enhancement timeout in seconds" }
+    }
+  }
+}
