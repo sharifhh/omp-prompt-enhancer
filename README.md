@@ -6,7 +6,13 @@ Review a clearer version of a prompt **before** you send it. If a detail is miss
 
 ## Install
 
-Use the [Oh My Pi](https://github.com/can1357/oh-my-pi) terminal UI (tested with OMP 19.8.6). No npm account is needed. Add this project's marketplace once, then install the plugin:
+Install from [npm](https://www.npmjs.com/package/omp-prompt-enhancer) using the [Oh My Pi](https://github.com/can1357/oh-my-pi) CLI (tested with OMP 19.8.6). No npm account is needed.
+
+```sh
+omp plugin install omp-prompt-enhancer
+```
+
+Alternatively, install through the OMP marketplace **instead of npm**:
 
 ```sh
 omp plugin marketplace add sharifhh/omp-prompt-enhancer
@@ -41,11 +47,17 @@ Use `/settings` → **Plugins** → **omp-prompt-enhancer** for persistent defau
 
 ## Update or remove
 
+**npm:** Run `omp plugin upgrade omp-prompt-enhancer` to update or `omp plugin uninstall omp-prompt-enhancer` to remove the plugin.
+
+**Marketplace:** To update, run:
+
 ```sh
 omp plugin marketplace update sharifhh
 omp plugin upgrade omp-prompt-enhancer@sharifhh
 ```
 
-To remove the plugin, run `omp plugin uninstall omp-prompt-enhancer@sharifhh` and restart OMP.
+To remove the marketplace installation, run `omp plugin uninstall omp-prompt-enhancer@sharifhh`.
+
+Restart OMP after updating or removing the plugin.
 
 [MIT licensed](LICENSE) · [Releases](https://github.com/sharifhh/omp-prompt-enhancer/releases) · [Report a bug](https://github.com/sharifhh/omp-prompt-enhancer/issues)
