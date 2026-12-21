@@ -1,0 +1,14 @@
+{
+  "name": "sharifhh",
+  "owner": { "name": "Sharif Mahmoud" },
+  "plugins": [
+    {
+      "name": "omp-prompt-enhancer",
+      "source": "./",
+      "description": "Review, edit and clarify suggested prompts in the OMP terminal before sending.",
+      "homepage": "https://github.com/sharifhh/omp-prompt-enhancer",
+      "license": "MIT",
+      "keywords": ["omp", "prompts", "review", "clarification"]
+    }
+  ]
+}

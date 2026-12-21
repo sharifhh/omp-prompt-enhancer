@@ -1,9 +1,17 @@
 {
-  "name": "@sharifhh/omp-prompt-enhancer",
-  "version": "1.1.0",
-  "description": "Review and refine OMP prompts with a native clarity judge and a configurable editor.",
-  "repository": "github:sharifhh/omp-prompt-enhancer",
-  "publishConfig": { "registry": "https://npm.pkg.github.com" },
+  "name": "omp-prompt-enhancer",
+  "version": "1.2.0",
+  "description": "Review, edit and clarify suggested prompts in the Oh My Pi terminal before sending.",
+  "license": "MIT",
+  "author": "Sharif Mahmoud",
+  "keywords": ["oh-my-pi", "omp", "omp-plugin", "prompt-enhancer", "prompt-review"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sharifhh/omp-prompt-enhancer.git"
+  },
+  "homepage": "https://github.com/sharifhh/omp-prompt-enhancer#readme",
+  "bugs": { "url": "https://github.com/sharifhh/omp-prompt-enhancer/issues" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
   "type": "module",
   "files": ["index.ts", "config.ts", "enhance.ts", "learning.ts", "prompt.md"],
   "omp": {

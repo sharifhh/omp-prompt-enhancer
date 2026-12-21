@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { config, type Mode } from "./config";
-import { editPrompt, eligible, enhance, type Suggestion } from "./enhance";
+import { config, type Config, type Mode } from "./config";
+import { editPrompt, eligible, enhance, resolveEditor, resolveJudge, type Suggestion } from "./enhance";
 import { recordReview, showLearning } from "./learning";
 
 const modes = ["review", "manual", "automatic"] as const;
@@ -12,8 +12,35 @@ function showDraftHint(ctx: ExtensionContext, original: boolean) {
 	ctx.ui.setWidget(key, [`${state}  ·  ${theme.fg("accent", "Enter")} send${restore}`]);
 }
 
-function modeStatus(ctx: ExtensionContext, mode: Mode) {
-	return ctx.ui.theme.fg("accent", `✨ Enhance · ${mode}`);
+interface ModelSetup {
+	judge: boolean;
+	editor: boolean;
+	route: string;
+}
+
+function modelSetup(ctx: ExtensionContext, options: Config): ModelSetup {
+	const judge = resolveJudge(ctx, options.judge);
+	const editor = resolveEditor(ctx, options.editor);
+	const route = `${judge ? options.judge : "native judge needed"} → ${editor ? `${editor.provider}/${editor.id}` : "chat editor needed"}`;
+	return { judge: !!judge, editor: !!editor, route };
+}
+
+function showMode(ctx: ExtensionContext, mode: Mode, setup: ModelSetup) {
+	const ready = setup.judge && setup.editor;
+	ctx.ui.setStatus(key, ready
+		? ctx.ui.theme.fg("accent", `✨ Enhance · ${mode}`)
+		: ctx.ui.theme.fg("warning", "✨ Enhance · Run /enhance setup"));
+}
+
+function showSetup(ctx: ExtensionContext, setup: ModelSetup, options: Config) {
+	const { judge, editor, route } = setup;
+	const lines = [`Prompt Enhancer · ${route}`];
+	if (!judge) lines.push("1. /model → Roles → judge: choose a native judge such as TypeSafe Jev.");
+	if (!editor) lines.push(`${judge ? "1" : "2"}. /model → Roles → enhancer: choose a chat model, or set smol.`);
+	if (!judge || !editor) lines.push("Check overrides in /settings → Plugins. Run /enhance setup again after changes.");
+	else lines.push("Models found. Try Alt+J on a draft to check provider access.");
+	lines.push(`Checks share the draft and up to ${options.context} recent messages. No provider call made by setup.`);
+	ctx.ui.notify(lines.join("\n"), judge && editor ? "info" : "warning");
 }
 
 function escapeHtml(text: string) {
@@ -69,8 +96,13 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 		if (ctx.mode !== "tui") return;
 		clear(ctx);
 		held = undefined;
-		mode = config().mode;
-		ctx.ui.setStatus(key, event.type === "session_shutdown" ? undefined : modeStatus(ctx, mode));
+		if (event.type === "session_shutdown") {
+			ctx.ui.setStatus(key, undefined);
+			return;
+		}
+		const options = config();
+		mode = options.mode;
+		showMode(ctx, mode, modelSetup(ctx, options));
 	}
 	pi.on("session_start", reset);
 	pi.on("session_switch", reset);
@@ -183,7 +215,7 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("enhance", {
-		description: "Prompt enhancer: review, manual, automatic, prompt, learning, or recover",
+		description: "Prompt enhancer: setup, review, manual, automatic, prompt, learning, or recover",
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") return;
 			const arg = args.trim().toLowerCase();
@@ -197,9 +229,10 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 				return;
 			}
 			const options = config();
-			const writer = ctx.models.resolve(options.editor);
-			const route = `${options.judge ?? "no judge"} → ${writer ? `${writer.provider}/${writer.id}` : "no enhancer"}`;
+			const setup = modelSetup(ctx, options);
+			const { route } = setup;
 			const choice = arg || await ctx.ui.select(`Enhancer: ${mode} · ${route}`, [
+				{ label: "setup", description: "Check model selections and see what is shared. No provider call." },
 				{ label: "review", description: "Enter checks clarity. Review suggested changes before sending." },
 				{ label: "manual", description: "Alt+J checks the draft. Enter sends normally." },
 				{ label: "automatic", description: "Enter sends the result. Ambiguity pauses for clarification." },
@@ -207,12 +240,16 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 				{ label: "learning", description: "Inspect or reset style preferences learned from reviews." },
 			]);
 			if (!choice) return;
+			if (choice === "setup") {
+				showMode(ctx, mode, setup);
+				return showSetup(ctx, setup, options);
+			}
 			if (choice === "prompt") return editPrompt(ctx);
 			if (choice === "learning") return showLearning(ctx, options);
 			const selected = modes.find(value => value === choice);
-			if (!selected) return ctx.ui.notify("Use /enhance review, manual, automatic, prompt, learning or recover.", "warning");
+			if (!selected) return ctx.ui.notify("Use /enhance setup, review, manual, automatic, prompt, learning or recover.", "warning");
 			mode = selected;
-			ctx.ui.setStatus(key, mode === "manual" ? undefined : modeStatus(ctx, mode));
+			showMode(ctx, mode, setup);
 			ctx.ui.notify(`Enhancer: ${mode} · ${route} · Draft + up to ${options.context} recent messages · Alt+J checks the draft`, "info");
 		},
 	});

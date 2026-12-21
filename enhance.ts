@@ -106,13 +106,22 @@ export type Suggestion =
 	| { action: "rewrite" | "review"; text: string }
 	| { action: "clarify"; text: string; question: string };
 
+export function resolveJudge(ctx: ExtensionContext, selector: Config["judge"]) {
+	const slash = selector?.indexOf("/") ?? -1;
+	const model = selector && slash > 0 ? ctx.modelRegistry.find(selector.slice(0, slash), selector.slice(slash + 1)) : undefined;
+	return model && isJudgmentApi(model.api) ? model : undefined;
+}
+
+export function resolveEditor(ctx: ExtensionContext, selector: string) {
+	const model = ctx.models.resolve(selector);
+	return model && !isJudgmentApi(model.api) ? model : undefined;
+}
+
 export async function enhance(ctx: ExtensionContext, draft: string, automatic: boolean, signal: AbortSignal, options: Config): Promise<Suggestion> {
 	const registry = ctx.modelRegistry;
 	const sessionId = ctx.sessionManager.getSessionId();
-	const selector = options.judge;
-	const slash = selector?.indexOf("/") ?? -1;
-	const model = selector && slash > 0 ? registry.find(selector.slice(0, slash), selector.slice(slash + 1)) : undefined;
-	if (!model || !isJudgmentApi(model.api)) throw new Error("Set the judge role to a native judge in /model → Roles.");
+	const model = resolveJudge(ctx, options.judge);
+	if (!model) throw new Error("Set the native judge via /enhance setup → /model or /settings.");
 	const judge = createNativeJudge(model, {
 		apiKey: registry.resolver(model, sessionId),
 		headers: await registry.resolveModelHeaders(model, signal),
@@ -125,8 +134,8 @@ export async function enhance(ctx: ExtensionContext, draft: string, automatic: b
 
 	ctx.ui.setWidget("prompt-enhancer", [ctx.ui.theme.fg("accent",
 		route === "ambiguous" ? "💬 Finding the missing detail…" : "✨ Refining your prompt…")]);
-	const writer = ctx.models.resolve(options.editor);
-	if (!writer) throw new Error("Set the enhancer role in /model → Roles.");
+	const writer = resolveEditor(ctx, options.editor);
+	if (!writer) throw new Error("Set the chat editor via /enhance setup → /model or /settings.");
 	const prompt = (await readPrompt()).trim();
 	if (!prompt) throw new Error("prompt.md is empty.");
 	const rules = options.learning ? preferences(ctx, options.history).rules : [];
