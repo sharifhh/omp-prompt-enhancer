@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  github:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check tag, marketplace and packed contents
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import pkg from './package.json' with { type: 'json' };
+          import catalog from './.claude-plugin/marketplace.json' with { type: 'json' };
+          assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+          assert.equal(process.env.GITHUB_REF_NAME, `v${pkg.version}`);
+          assert.equal(catalog.plugins[0].name, pkg.name);
+          const [pack] = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts']));
+          assert.deepEqual(pack.files.map(f => f.path).sort(), [...pkg.files, 'package.json', 'README.md', 'LICENSE'].sort());
+          JS
+          for file in *.ts; do node --check "$file"; done
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.tgz --verify-tag --notes-from-tag \
+            --title "Prompt Enhancer ${GITHUB_REF_NAME#v}"
+
+  npm:
+    needs: github
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish the released archive using npm trusted publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.tgz'
+          npm publish ./*.tgz --access public --provenance --ignore-scripts
