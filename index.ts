@@ -5,11 +5,56 @@ import { recordReview, showLearning } from "./learning";
 
 const modes = ["review", "manual", "automatic"] as const;
 const key = "prompt-enhancer";
-const hint = "Edit, then Enter to send as written";
+function showDraftHint(ctx: ExtensionContext, original: boolean) {
+	const { theme } = ctx.ui;
+	const state = original ? theme.fg("accent", "📝 Original draft") : theme.fg("success", "✅ Ready to send");
+	const restore = original ? "" : `  ·  ${theme.fg("accent", "Alt+J")} restore original`;
+	ctx.ui.setWidget(key, [`${state}  ·  ${theme.fg("accent", "Enter")} send${restore}`]);
+}
+
+function modeStatus(ctx: ExtensionContext, mode: Mode) {
+	return ctx.ui.theme.fg("accent", `✨ Enhance · ${mode}`);
+}
+
+function escapeHtml(text: string) {
+	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+type Proposal = Exclude<Suggestion, { action: "keep" }>;
+
+async function reviewPrompt(ctx: ExtensionContext, original: string, result: Proposal, signal: AbortSignal) {
+	const warning = result.action === "review" ? "<p>⚠️ <mark>Check scope and permissions</mark> before accepting.</p>" : "";
+	const clarify = result.action === "clarify";
+	let draft = result.text;
+	let error = "";
+	while (!signal.aborted) {
+		const question = clarify && draft.includes("[detail]")
+			? `<label>💬 ${escapeHtml(result.question)}<input name="detail" placeholder="Replaces [detail] in the suggestion"></label>` : "";
+		const form = `<form>
+			<h3>🧠 Prompt review</h3>
+			<p><kbd>Tab</kbd> move · <kbd>Submit</kbd> load in editor · <kbd>Esc ×2</kbd> restore original</p>
+			${warning}${error}
+			<label>✨ Suggested prompt<textarea name="draft" rows="4">${escapeHtml(draft)}</textarea></label>
+			${question}
+			<h4>📝 Original</h4><pre>${escapeHtml(original)}</pre>
+		</form>`;
+		if (!ctx.ui.formDialog) throw new Error("Review form unavailable");
+		const answer = await ctx.ui.formDialog(form, { signal });
+		if (!answer || answer.timedOut || typeof answer.data.draft !== "string") return;
+		draft = answer.data.draft;
+		const detail = answer.data.detail;
+		if (clarify && typeof detail === "string" && detail.trim()) {
+			draft = draft.replace("[detail]", () => detail.trim());
+		}
+		if (draft.includes("[detail]")) error = "<p>💡 Fill in <code>[detail]</code> below or edit the prompt directly.</p>";
+		else if (!eligible(draft)) error = "<p>⚠️ Use a plain-text prompt of <strong>1–6,000 characters</strong>.</p>";
+		else return draft;
+	}
+}
 
 export default function promptEnhancer(pi: ExtensionAPI) {
 	let mode: Mode = "review";
-	let pending: { original: string; proposed?: string } | undefined;
+	let pending: { original: string; draft: string; proposed?: string } | undefined;
 	let running: AbortController | undefined;
 	let held: string | undefined;
 
@@ -25,7 +70,7 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 		clear(ctx);
 		held = undefined;
 		mode = config().mode;
-		ctx.ui.setStatus(key, event.type === "session_shutdown" ? undefined : `enhance: ${mode}`);
+		ctx.ui.setStatus(key, event.type === "session_shutdown" ? undefined : modeStatus(ctx, mode));
 	}
 	pi.on("session_start", reset);
 	pi.on("session_switch", reset);
@@ -33,25 +78,42 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 	pi.on("session_branch", reset);
 	pi.on("session_shutdown", reset);
 
-	function preview(ctx: ExtensionContext, original: string, result: Suggestion, manual: boolean) {
-		if (!manual && ctx.ui.getEditorText()) {
+	function draftChanged(ctx: ExtensionContext, original: string, manual: boolean) {
+		if (manual) {
+			if (ctx.ui.getEditorText() === original) return false;
+			ctx.ui.notify("Draft changed; suggestion discarded.", "info");
+		} else {
+			if (!ctx.ui.getEditorText()) return false;
 			held = original;
 			ctx.ui.notify("Newer draft untouched. Use /enhance recover for the unsent original.", "warning");
-			return;
 		}
-		const proposed = result.action === "rewrite" || result.action === "review" ? result.text : undefined;
-		pending = { original, proposed };
-		if (proposed || !manual) ctx.ui.setEditorText(proposed ?? original);
-		const label = result.action === "clarify" ? result.text
-			: result.action === "review" ? "Check this edit: scope or permission may have changed"
-			: proposed ? "Suggested edit" : "Original draft";
-		ctx.ui.setWidget(key, [label, proposed ? `${hint} · Alt+J restores original` : hint]);
+		return true;
+	}
+
+	function stage(ctx: ExtensionContext, original: string, draft = original, proposed?: string) {
+		pending = { original, draft, proposed };
+		ctx.ui.setEditorText(draft);
+		showDraftHint(ctx, draft === original);
+	}
+
+	async function review(ctx: ExtensionContext, original: string, result: Proposal, manual: boolean, controller: AbortController) {
+		let draft: string | undefined;
+		try {
+			draft = await reviewPrompt(ctx, original, result, controller.signal);
+		} catch {
+			if (!controller.signal.aborted) ctx.ui.notify("Review unavailable. Original kept.", "warning");
+		} finally {
+			if (running === controller) running = undefined;
+		}
+		if (controller.signal.aborted || draftChanged(ctx, original, manual)) return;
+		// An unanswered clarification or a canceled dialog isn't a style vote.
+		stage(ctx, original, draft, draft && result.action !== "clarify" ? result.text : undefined);
 	}
 
 	async function processDraft(ctx: ExtensionContext, original: string, manual: boolean) {
 		const controller = new AbortController();
 		running = controller;
-		ctx.ui.setWidget(key, ["Checking clarity…"]);
+		ctx.ui.setWidget(key, [ctx.ui.theme.fg("accent", "🔍 Checking clarity…")]);
 		let result: Suggestion;
 		try {
 			const options = config();
@@ -63,7 +125,7 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 			const reason = error instanceof Error && /^(Set the |Editor stopped:|prompt\.md)/.test(error.message)
 				? error.message : "Judge or editor unavailable, timed out, or returned invalid output.";
 			ctx.ui.notify(`Enhancer: ${reason} Original kept.`, "warning");
-			if (!manual) preview(ctx, original, { action: "keep" }, false);
+			if (!manual && !draftChanged(ctx, original, false)) stage(ctx, original);
 			return { handled: true };
 		} finally {
 			if (running === controller) {
@@ -72,16 +134,16 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 			}
 		}
 		if (controller.signal.aborted) return { handled: true };
-		if (manual && ctx.ui.getEditorText() !== original) {
-			ctx.ui.notify("Draft changed; suggestion discarded.", "info");
-			return { handled: true };
-		}
 		if (result.action === "keep") {
-			if (manual) ctx.ui.notify("Clear as written. Draft unchanged.", "info");
+			if (manual) ctx.ui.notify("✅ Clear as written. Draft unchanged.", "info");
 			return;
 		}
 		if (!manual && mode === "automatic" && result.action === "rewrite") return { text: result.text };
-		preview(ctx, original, result, manual);
+		if (draftChanged(ctx, original, manual)) return { handled: true };
+		// Input hooks time out even while a dialog is open. Consume the submission
+		// now; only a later Enter in the composer can send the reviewed draft.
+		running = controller;
+		void review(ctx, original, result, manual, controller);
 		return { handled: true };
 	}
 
@@ -90,9 +152,9 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 		handler: async ctx => {
 			if (ctx.mode !== "tui" || running) return;
 			const draft = ctx.ui.getEditorText();
-			if (pending?.proposed === draft) {
+			if (pending?.draft === draft && pending.original !== draft) {
 				ctx.ui.setEditorText(pending.original);
-				ctx.ui.setWidget(key, ["Original restored", hint]);
+				showDraftHint(ctx, true);
 				return;
 			}
 			if (!eligible(draft)) {
@@ -130,7 +192,7 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 					ctx.ui.notify(held ? "Clear the editor before recovering." : "No held draft.", "info");
 					return;
 				}
-				preview(ctx, held, { action: "keep" }, false);
+				stage(ctx, held);
 				held = undefined;
 				return;
 			}
@@ -150,7 +212,7 @@ export default function promptEnhancer(pi: ExtensionAPI) {
 			const selected = modes.find(value => value === choice);
 			if (!selected) return ctx.ui.notify("Use /enhance review, manual, automatic, prompt, learning or recover.", "warning");
 			mode = selected;
-			ctx.ui.setStatus(key, mode === "manual" ? undefined : `enhance: ${mode}`);
+			ctx.ui.setStatus(key, mode === "manual" ? undefined : modeStatus(ctx, mode));
 			ctx.ui.notify(`Enhancer: ${mode} · ${route} · Draft + up to ${options.context} recent messages · Alt+J checks the draft`, "info");
 		},
 	});
