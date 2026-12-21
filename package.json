@@ -1,6 +1,6 @@
 {
   "name": "@sharifhh/omp-prompt-enhancer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Review and refine OMP prompts with a native clarity judge and a configurable editor.",
   "repository": "github:sharifhh/omp-prompt-enhancer",
   "publishConfig": { "registry": "https://npm.pkg.github.com" },
